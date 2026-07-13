@@ -33,9 +33,6 @@ private struct MenuContent: View {
             }
         }
         Divider()
-        Button("打印窗口列表(调试)") { AppDelegate.shared.debugDumpWindows() }
-        Button("测试面板(调试)") { AppDelegate.shared.debugShowPanel() }
-        Divider()
         Button("退出 MacTab") { NSApp.terminate(nil) }
     }
 }
