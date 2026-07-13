@@ -5,7 +5,7 @@ import CoreGraphics
 /// 会话协议:修饰键+Tab 触发 next(+Shift 为 prev)并吞掉按键;会话中松开修饰键 → commit;Esc → cancel。
 @MainActor
 final class HotkeyInterceptor {
-    enum Action { case next, prev, commit, cancel }
+    enum Action { case next, prev, moveLeft, moveRight, moveUp, moveDown, commit, cancel }
 
     /// 返回值表示会话是否活跃(next/prev 无窗口可切时返回 false)。
     var handler: ((Action) -> Bool)?
@@ -16,6 +16,15 @@ final class HotkeyInterceptor {
 
     private static let keyCodeTab: Int64 = 48
     private static let keyCodeEscape: Int64 = 53
+    private static let keyCodeLeft: Int64 = 123
+    private static let keyCodeRight: Int64 = 124
+    private static let keyCodeDown: Int64 = 125
+    private static let keyCodeUp: Int64 = 126
+
+    private static let arrowActions: [Int64: Action] = [
+        keyCodeLeft: .moveLeft, keyCodeRight: .moveRight,
+        keyCodeUp: .moveUp, keyCodeDown: .moveDown,
+    ]
 
     func start() {
         let mask: CGEventMask =
@@ -63,6 +72,13 @@ final class HotkeyInterceptor {
             return Unmanaged.passUnretained(event)
 
         case .keyUp where keyCode == Self.keyCodeTab && sessionActive:
+            return nil
+
+        case .keyDown where sessionActive && Self.arrowActions[keyCode] != nil:
+            sessionActive = handler?(Self.arrowActions[keyCode]!) ?? false
+            return nil
+
+        case .keyUp where sessionActive && Self.arrowActions[keyCode] != nil:
             return nil
 
         case .keyDown where keyCode == Self.keyCodeEscape && sessionActive:

@@ -6,6 +6,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private let permissionGate = PermissionGate()
     let panelController = SwitcherPanelController()
+    private let mruTracker = MRUTracker()
+    private var switcherController: SwitcherController?
+    private let hotkeyInterceptor = HotkeyInterceptor()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
@@ -14,9 +17,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 辅助功能授权就绪后启动核心服务。Task 9 在此接线事件拦截与切换控制。
+    /// 辅助功能授权就绪后启动核心服务。
     func startCoreServices() {
         NSLog("MacTab: accessibility trusted, core services starting")
+        let controller = SwitcherController(mru: mruTracker, panel: panelController)
+        switcherController = controller
+        hotkeyInterceptor.handler = { [weak controller] action in
+            controller?.handle(action) ?? false
+        }
+        hotkeyInterceptor.start()
     }
 
     /// 菜单调试项。
@@ -33,8 +42,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 菜单调试项:显示面板 3 秒预览。
     func debugShowPanel() {
         let windows = WindowDiscovery.snapshot()
+        let maxChars = AppearanceSettings.current.maxTitleChars
         let items = windows.enumerated().map { index, w in
-            SwitcherDisplayItem(id: index, icon: w.icon, title: displayTitle(w.title))
+            SwitcherDisplayItem(id: index, icon: w.icon, title: displayTitle(w.title, maxCharacters: maxChars))
         }
         guard !items.isEmpty else { return }
         panelController.show(items: items, selectedIndex: items.count > 1 ? 1 : 0)

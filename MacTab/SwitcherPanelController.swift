@@ -19,6 +19,7 @@ final class SwitcherPanelController {
     func show(items: [SwitcherDisplayItem], selectedIndex: Int) {
         model.items = items
         model.selectedIndex = selectedIndex
+        model.appearance = AppearanceSettings.current
 
         let panel = self.panel ?? makePanel()
         self.panel = panel
@@ -27,7 +28,8 @@ final class SwitcherPanelController {
         panel.contentViewController = hosting
         var size = hosting.view.fittingSize
         if let screen = NSScreen.main {
-            size.width = min(size.width, screen.visibleFrame.width * 0.9)
+            size.width = min(size.width, model.appearance.maxPanelWidth)
+            size.height = min(size.height, screen.visibleFrame.height * 0.8)
         }
         panel.setContentSize(size)
 
