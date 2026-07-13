@@ -40,8 +40,10 @@ enum WindowDiscovery {
         let pidsWithAnyWindow = windowServerPIDs()
         var result: [SwitcherWindow] = []
 
+        let selfPID = ProcessInfo.processInfo.processIdentifier
         for app in NSWorkspace.shared.runningApplications
-        where app.activationPolicy == .regular && !app.isTerminated {
+        where (app.activationPolicy == .regular || app.processIdentifier == selfPID) && !app.isTerminated {
+            let isSelf = app.processIdentifier == selfPID
             let axApp = AXUIElementCreateApplication(app.processIdentifier)
             var value: CFTypeRef?
             let err = AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &value)
@@ -61,8 +63,9 @@ enum WindowDiscovery {
                 ))
                 appended = true
             }
-            // 兜底:AX 一个窗口都看不到,但窗口服务器里有它的窗口(在其他 Space)
-            if !appended && pidsWithAnyWindow.contains(app.processIdentifier) {
+            // 兜底:AX 一个窗口都看不到,但窗口服务器里有它的窗口(在其他 Space)。
+            // 自身进程不做兜底(切换面板等无标题辅助窗口不应产生条目)。
+            if !appended && !isSelf && pidsWithAnyWindow.contains(app.processIdentifier) {
                 result.append(SwitcherWindow(
                     app: app,
                     target: .appOnly,
