@@ -6,6 +6,10 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		AA10000000000000000000C3 /* MacTabCore in Frameworks */ = {isa = PBXBuildFile; productRef = AA10000000000000000000C2 /* MacTabCore */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		EF6AB6A93004E2510052D8B8 /* MacTab.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MacTab.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -23,6 +27,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AA10000000000000000000C3 /* MacTabCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -65,6 +70,7 @@
 			);
 			name = MacTab;
 			packageProductDependencies = (
+				AA10000000000000000000C2 /* MacTabCore */,
 			);
 			productName = MacTab;
 			productReference = EF6AB6A93004E2510052D8B8 /* MacTab.app */;
@@ -94,6 +100,9 @@
 			);
 			mainGroup = EF6AB6A03004E2510052D8B8;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				AA10000000000000000000C1 /* XCLocalSwiftPackageReference "MacTabCore" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = EF6AB6AA3004E2510052D8B8 /* Products */;
 			projectDirPath = "";
@@ -312,6 +321,20 @@
 			name = Release;
 		};
 /* End XCBuildConfiguration section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		AA10000000000000000000C1 /* XCLocalSwiftPackageReference "MacTabCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = MacTabCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		AA10000000000000000000C2 /* MacTabCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MacTabCore;
+		};
+/* End XCSwiftPackageProductDependency section */
 
 /* Begin XCConfigurationList section */
 		EF6AB6A43004E2510052D8B8 /* Build configuration list for PBXProject "MacTab" */ = {

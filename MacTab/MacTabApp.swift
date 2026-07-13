@@ -1,17 +1,18 @@
-//
-//  MacTabApp.swift
-//  MacTab
-//
-//  Created by h3r4 on 2026/7/13.
-//
-
 import SwiftUI
 
 @main
 struct MacTabApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
     var body: some Scene {
-        WindowGroup {
-            ContentView()
+        MenuBarExtra("MacTab", systemImage: "macwindow.on.rectangle") {
+            SettingsLink { Text("设置…") }
+            Divider()
+            Button("打印窗口列表(调试)") { AppDelegate.shared.debugDumpWindows() }
+            Button("测试面板(调试)") { AppDelegate.shared.debugShowPanel() }
+            Divider()
+            Button("退出 MacTab") { NSApp.terminate(nil) }
         }
+        Settings { SettingsView() }
     }
 }
