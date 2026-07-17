@@ -31,6 +31,7 @@ final class MRUTracker {
     /// 把 app 当前焦点窗口提升为最近使用。
     func promoteFocusedWindow(of app: NSRunningApplication) {
         let axApp = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(axApp, WindowDiscovery.axMessagingTimeout)
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, &value) == .success,
               let value, CFGetTypeID(value) == AXUIElementGetTypeID()
