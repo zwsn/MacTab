@@ -122,10 +122,8 @@ final class SwitcherController {
         sessionGeneration += 1
         let generation = sessionGeneration
 
-        // 保证 index 0 = 当前焦点窗口(单次 IPC,已被 AX 超时兜底)
-        if let frontmost = NSWorkspace.shared.frontmostApplication {
-            mru.promoteFocusedWindow(of: frontmost)
-        }
+        // 保证列表第 1 项是当前前台 App(纯 pid,无 AX 调用)
+        mru.promoteFrontmost()
 
         let apps = NSWorkspace.shared.runningApplications
         Task { [weak self] in
@@ -183,7 +181,7 @@ final class SwitcherController {
         let target = sessionWindows[engine.selectedIndex]
         endSession()
         WindowActivator.activate(target)
-        mru.promote(target.identity)
+        mru.promote(target)
     }
 
     private func endSession() {
