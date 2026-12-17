@@ -121,7 +121,6 @@ MacTab/
 │   └── Tests/MacTabCoreTests/
 ├── scripts/
 │   └── build_dmg.sh             # Release 编译与 DMG 打包脚本
-├── docs/                        # 早期 v1 阶段的设计与实现计划归档文档（当前实现已重构升级）
 ├── LICENSE                      # GNU General Public License v3.0
 └── README.md
 ```
