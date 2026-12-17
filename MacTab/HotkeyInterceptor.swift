@@ -1,103 +1,272 @@
 import AppKit
 import CoreGraphics
+import os
 
-/// CGEventTap 拦截切换快捷键。
-/// 会话协议:修饰键+Tab 触发 next(+Shift 为 prev)并吞掉按键;会话中松开修饰键 → commit;Esc → cancel。
-@MainActor
-final class HotkeyInterceptor {
-    enum Action { case next, prev, moveLeft, moveRight, moveUp, moveDown, commit, cancel }
+/// 专用高优先级后台线程运行 CGEventTap:
+/// - 回调不经过主线程/MainActor,即使主线程在渲染窗口或打开设置页也不会拖慢系统按键流或触发 tapDisabledByTimeout;
+/// - 通过 OSAllocatedUnfairLock 在微秒级决定吞掉或放行按键,并通过主队列异步派发语义事件给 SwitcherController。
+nonisolated final class HotkeyInterceptor: @unchecked Sendable {
+    enum Action: Sendable { case next, prev, moveLeft, moveRight, moveUp, moveDown, commit, cancel }
 
-    /// 返回值表示会话是否活跃(next/prev 无窗口可切时返回 false)。
-    var handler: ((Action) -> Bool)?
+    var handler: (@MainActor @Sendable (Action) -> Void)?
 
-    private var tap: CFMachPort?
-    private var runLoopSource: CFRunLoopSource?
-    private var sessionActive = false
+    private struct TapState {
+        var sessionActive = false
+        var activePreset: HotkeyPreset?
+        var cachedPreset: HotkeyPreset = HotkeyPreset.current
+        var hasSwitchableWindows = true
+        var swallowedKeyUps: Set<Int64> = []
+        var tap: CFMachPort?
+        var runLoop: CFRunLoop?
+        var runLoopSource: CFRunLoopSource?
+    }
 
+    private let state = OSAllocatedUnfairLock(initialState: TapState())
+    private var defaultsObserver: NSObjectProtocol?
+
+    private static let keyCodeReturn: Int64 = 36
     private static let keyCodeTab: Int64 = 48
     private static let keyCodeEscape: Int64 = 53
+    private static let keyCodeKeypadEnter: Int64 = 76
     private static let keyCodeLeft: Int64 = 123
     private static let keyCodeRight: Int64 = 124
     private static let keyCodeDown: Int64 = 125
     private static let keyCodeUp: Int64 = 126
+
+    private static let primaryModifiers: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl]
 
     private static let arrowActions: [Int64: Action] = [
         keyCodeLeft: .moveLeft, keyCodeRight: .moveRight,
         keyCodeUp: .moveUp, keyCodeDown: .moveDown,
     ]
 
-    func start() {
-        let mask: CGEventMask =
-            (1 << CGEventType.keyDown.rawValue) |
-            (1 << CGEventType.keyUp.rawValue) |
-            (1 << CGEventType.flagsChanged.rawValue)
-
-        guard let tap = CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
-            options: .defaultTap,
-            eventsOfInterest: mask,
-            callback: interceptorTapCallback,
-            userInfo: Unmanaged.passUnretained(self).toOpaque()
-        ) else {
-            NSLog("MacTab: failed to create event tap (accessibility permission missing?)")
-            return
+    init() {
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: UserDefaults.standard,
+            queue: nil
+        ) { [weak self] _ in
+            let preset = HotkeyPreset.current
+            self?.state.withLock { $0.cachedPreset = preset }
         }
-        self.tap = tap
-        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-        self.runLoopSource = source
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
-        NSLog("MacTab: event tap started")
     }
 
-    /// 返回 nil 表示吞掉事件;返回事件本体表示放行。
-    func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
-        // tap 被系统禁用(超时/安全输入)时自动重启
+    deinit {
+        if let defaultsObserver {
+            NotificationCenter.default.removeObserver(defaultsObserver)
+        }
+        stop()
+    }
+
+    var isRunning: Bool {
+        state.withLock {
+            guard let tap = $0.tap else { return false }
+            return CGEvent.tapIsEnabled(tap: tap)
+        }
+    }
+
+    var isSessionActive: Bool {
+        state.withLock { $0.sessionActive }
+    }
+
+    func setHasSwitchableWindows(_ hasWindows: Bool) {
+        state.withLock { $0.hasSwitchableWindows = hasWindows }
+    }
+
+    /// 当会话由外部路径(点击面板条目、点按面板外、无窗口退出)结束时同步状态,防止残留按键拦截。
+    func resetSession() {
+        state.withLock {
+            $0.sessionActive = false
+            $0.activePreset = nil
+        }
+    }
+
+    func start() {
+        stop()
+        let preset = HotkeyPreset.current
+        state.withLock { $0.cachedPreset = preset }
+
+        let ready = DispatchSemaphore(value: 0)
+
+        let thread = Thread { [weak self] in
+            guard let self else {
+                ready.signal()
+                return
+            }
+            let mask: CGEventMask =
+                (1 << CGEventType.keyDown.rawValue) |
+                (1 << CGEventType.keyUp.rawValue) |
+                (1 << CGEventType.flagsChanged.rawValue)
+
+            guard let tap = CGEvent.tapCreate(
+                tap: .cgSessionEventTap,
+                place: .headInsertEventTap,
+                options: .defaultTap,
+                eventsOfInterest: mask,
+                callback: interceptorTapCallback,
+                userInfo: Unmanaged.passUnretained(self).toOpaque()
+            ) else {
+                NSLog("MacTab: failed to create event tap (accessibility permission missing?)")
+                ready.signal()
+                return
+            }
+
+            let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+            let rl = CFRunLoopGetCurrent()
+            CFRunLoopAddSource(rl, source, .commonModes)
+            CGEvent.tapEnable(tap: tap, enable: true)
+
+            self.state.withLock {
+                $0.tap = tap
+                $0.runLoopSource = source
+                $0.runLoop = rl
+            }
+            NSLog("MacTab: event tap started on dedicated thread")
+            ready.signal()
+            CFRunLoopRun()
+        }
+        thread.name = "com.h3r4.MacTab.hotkeyTap"
+        thread.qualityOfService = .userInteractive
+        thread.start()
+        ready.wait()
+    }
+
+    func stop() {
+        let cleanup: (CFMachPort?, CFRunLoopSource?, CFRunLoop?) = state.withLock {
+            $0.sessionActive = false
+            $0.activePreset = nil
+            $0.swallowedKeyUps.removeAll()
+            let t = $0.tap
+            let s = $0.runLoopSource
+            let rl = $0.runLoop
+            $0.tap = nil
+            $0.runLoopSource = nil
+            $0.runLoop = nil
+            return (t, s, rl)
+        }
+        if let tap = cleanup.0 {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            CFMachPortInvalidate(tap)
+        }
+        if let rl = cleanup.2 {
+            let source = cleanup.1
+            CFRunLoopPerformBlock(rl, CFRunLoopMode.commonModes.rawValue) {
+                if let source {
+                    CFRunLoopRemoveSource(rl, source, .commonModes)
+                }
+                CFRunLoopStop(rl)
+            }
+            CFRunLoopWakeUp(rl)
+        }
+    }
+
+    fileprivate func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            let commitIfReleased: Bool = state.withLock { s in
+                if let tap = s.tap { CGEvent.tapEnable(tap: tap, enable: true) }
+                if s.sessionActive, let preset = s.activePreset {
+                    let liveFlags = CGEventSource.flagsState(.combinedSessionState)
+                    if !liveFlags.contains(preset.modifier) {
+                        s.sessionActive = false
+                        s.activePreset = nil
+                        return true
+                    }
+                }
+                return false
+            }
+            if commitIfReleased { dispatchAction(.commit) }
             return Unmanaged.passUnretained(event)
         }
 
-        let preset = HotkeyPreset.current
         let flags = event.flags
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
 
-        switch type {
-        case .keyDown where keyCode == Self.keyCodeTab && flags.contains(preset.modifier):
-            let action: Action = flags.contains(.maskShift) ? .prev : .next
-            sessionActive = handler?(action) ?? false
-            if sessionActive { return nil }
-            // 无窗口可切:cmdTab 预设下放行给系统切换器,避免快捷键完全失效
+        enum Decision {
+            case passThrough
+            case swallow(Action?)
+            case passWithAction(Action)
+        }
+
+        let decision: Decision = state.withLock { s in
+            if type == .keyUp, s.swallowedKeyUps.remove(keyCode) != nil {
+                return .swallow(nil)
+            }
+
+            switch type {
+            case .keyDown where keyCode == Self.keyCodeTab:
+                let preset = s.sessionActive ? (s.activePreset ?? s.cachedPreset) : s.cachedPreset
+                let matchesModifier: Bool = if s.sessionActive {
+                    flags.contains(preset.modifier)
+                } else {
+                    flags.intersection(Self.primaryModifiers) == preset.modifier
+                }
+                guard matchesModifier else { return .passThrough }
+                guard s.sessionActive || s.hasSwitchableWindows else { return .passThrough }
+
+                s.sessionActive = true
+                s.activePreset = preset
+                s.swallowedKeyUps.insert(Self.keyCodeTab)
+                let action: Action = flags.contains(.maskShift) ? .prev : .next
+                return .swallow(action)
+
+            case .keyUp where keyCode == Self.keyCodeTab && s.sessionActive:
+                return .swallow(nil)
+
+            case .keyDown where s.sessionActive && Self.arrowActions[keyCode] != nil:
+                s.swallowedKeyUps.insert(keyCode)
+                return .swallow(Self.arrowActions[keyCode]!)
+
+            case .keyUp where s.sessionActive && Self.arrowActions[keyCode] != nil:
+                return .swallow(nil)
+
+            case .keyDown where s.sessionActive && (keyCode == Self.keyCodeReturn || keyCode == Self.keyCodeKeypadEnter):
+                s.sessionActive = false
+                s.activePreset = nil
+                s.swallowedKeyUps.insert(keyCode)
+                return .swallow(.commit)
+
+            case .keyDown where keyCode == Self.keyCodeEscape && s.sessionActive:
+                s.sessionActive = false
+                s.activePreset = nil
+                s.swallowedKeyUps.insert(Self.keyCodeEscape)
+                return .swallow(.cancel)
+
+            case .flagsChanged where s.sessionActive:
+                let preset = s.activePreset ?? s.cachedPreset
+                if !flags.contains(preset.modifier) {
+                    s.sessionActive = false
+                    s.activePreset = nil
+                    return .passWithAction(.commit)
+                }
+                return .passThrough
+
+            default:
+                return .passThrough
+            }
+        }
+
+        switch decision {
+        case .passThrough:
             return Unmanaged.passUnretained(event)
-
-        case .keyUp where keyCode == Self.keyCodeTab && sessionActive:
+        case .swallow(let action):
+            if let action { dispatchAction(action) }
             return nil
-
-        case .keyDown where sessionActive && Self.arrowActions[keyCode] != nil:
-            sessionActive = handler?(Self.arrowActions[keyCode]!) ?? false
-            return nil
-
-        case .keyUp where sessionActive && Self.arrowActions[keyCode] != nil:
-            return nil
-
-        case .keyDown where keyCode == Self.keyCodeEscape && sessionActive:
-            sessionActive = false
-            _ = handler?(.cancel)
-            return nil
-
-        case .flagsChanged where sessionActive && !flags.contains(preset.modifier):
-            sessionActive = false
-            _ = handler?(.commit)
+        case .passWithAction(let action):
+            dispatchAction(action)
             return Unmanaged.passUnretained(event)
+        }
+    }
 
-        default:
-            return Unmanaged.passUnretained(event)
+    private func dispatchAction(_ action: Action) {
+        guard let handler else { return }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                handler(action)
+            }
         }
     }
 }
 
-/// C 回调:tap 挂在主 RunLoop 上,事件到达时必然在主线程。
 private nonisolated func interceptorTapCallback(
     proxy: CGEventTapProxy,
     type: CGEventType,
@@ -106,7 +275,5 @@ private nonisolated func interceptorTapCallback(
 ) -> Unmanaged<CGEvent>? {
     guard let userInfo else { return Unmanaged.passUnretained(event) }
     let interceptor = Unmanaged<HotkeyInterceptor>.fromOpaque(userInfo).takeUnretainedValue()
-    return MainActor.assumeIsolated {
-        interceptor.handle(type: type, event: event)
-    }
+    return interceptor.handle(type: type, event: event)
 }

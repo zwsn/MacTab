@@ -1,14 +1,17 @@
 import AppKit
 import Foundation
+import MacTabCore
 
-/// 外观设置(UserDefaults 持久化)。面板布局数学的唯一来源:视图与控制器共用,保证行列导航一致。
+/// 外观设置(UserDefaults 持久化)。面板布局数学委托给 MacTabCore.PanelLayout,保证视图与控制器一致。
 struct AppearanceSettings {
     static let maxWidthPercentKey = "appearanceMaxWidthPercent"
+    static let verticalPositionPercentKey = "appearanceVerticalPositionPercent"
     static let iconSizeKey = "appearanceIconSize"
     static let titleFontSizeKey = "appearanceTitleFontSize"
     static let maxTitleCharsKey = "appearanceMaxTitleChars"
 
     var maxWidthPercent: Double
+    var verticalPositionPercent: Double
     var iconSize: Double
     var titleFontSize: Double
     var maxTitleChars: Int
@@ -16,33 +19,50 @@ struct AppearanceSettings {
     static var current: AppearanceSettings {
         let d = UserDefaults.standard
         return AppearanceSettings(
-            maxWidthPercent: (d.object(forKey: maxWidthPercentKey) as? Double ?? 90).clamped(to: 30...100),
-            iconSize: (d.object(forKey: iconSizeKey) as? Double ?? 64).clamped(to: 32...128),
-            titleFontSize: (d.object(forKey: titleFontSizeKey) as? Double ?? 11).clamped(to: 9...18),
-            maxTitleChars: Int((Double(d.object(forKey: maxTitleCharsKey) as? Int ?? 5)).clamped(to: 2...20))
+            maxWidthPercent: ((d.object(forKey: maxWidthPercentKey) as? NSNumber)?.doubleValue ?? 90).clamped(to: 30...100),
+            verticalPositionPercent: ((d.object(forKey: verticalPositionPercentKey) as? NSNumber)?.doubleValue ?? 50).clamped(to: 10...90),
+            iconSize: ((d.object(forKey: iconSizeKey) as? NSNumber)?.doubleValue ?? 64).clamped(to: 32...128),
+            titleFontSize: ((d.object(forKey: titleFontSizeKey) as? NSNumber)?.doubleValue ?? 11).clamped(to: 9...18),
+            maxTitleChars: Int(((d.object(forKey: maxTitleCharsKey) as? NSNumber)?.doubleValue ?? 5).clamped(to: 2...20))
         )
     }
 
-    static let cellSpacing: CGFloat = 4
-    static let containerPadding: CGFloat = 12
-
-    var cellWidth: CGFloat { iconSize + 24 }
-    var cellHeight: CGFloat { iconSize + titleFontSize + 21 }
-
-    /// 面板允许的最大内容宽度(按主屏可见宽度百分比)。
-    var maxPanelWidth: CGFloat {
-        (NSScreen.main?.visibleFrame.width ?? 1440) * maxWidthPercent / 100
+    static var targetScreen: NSScreen? {
+        let mouse = NSEvent.mouseLocation
+        return NSScreen.main
+            ?? NSScreen.screens.first { $0.frame.contains(mouse) }
+            ?? NSScreen.screens.first
     }
 
-    /// 一行最多可容纳的条目数(至少 1)。
-    var columnsPerRow: Int {
-        let usable = maxPanelWidth - Self.containerPadding * 2
-        return max(1, Int((usable + Self.cellSpacing) / (cellWidth + Self.cellSpacing)))
+    static let cellSpacing: CGFloat = PanelLayout.cellSpacing
+    static let containerPadding: CGFloat = PanelLayout.containerPadding
+
+    var layout: PanelLayout {
+        PanelLayout(
+            maxWidthPercent: maxWidthPercent,
+            verticalPositionPercent: verticalPositionPercent,
+            iconSize: iconSize,
+            titleFontSize: titleFontSize
+        )
     }
 
-    /// 实际列数:条目不足一行时收紧到条目数。
-    func columns(for itemCount: Int) -> Int {
-        min(max(itemCount, 1), columnsPerRow)
+    var cellWidth: CGFloat { layout.cellWidth }
+    var cellHeight: CGFloat { layout.cellHeight }
+
+    func maxPanelWidth(screenWidth: CGFloat) -> CGFloat {
+        layout.maxPanelWidth(screenWidth: screenWidth)
+    }
+
+    func panelOriginY(panelHeight: CGFloat, in visibleFrame: CGRect) -> CGFloat {
+        layout.panelOriginY(panelHeight: panelHeight, in: visibleFrame)
+    }
+
+    func panelSize(for itemCount: Int, in visibleFrame: CGRect) -> CGSize {
+        layout.panelSize(for: itemCount, in: visibleFrame)
+    }
+
+    func columns(for itemCount: Int, screenWidth: CGFloat) -> Int {
+        layout.columns(for: itemCount, screenWidth: screenWidth)
     }
 }
 

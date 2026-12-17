@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-enum HotkeyPreset: String, CaseIterable, Identifiable {
+nonisolated enum HotkeyPreset: String, CaseIterable, Identifiable, Sendable {
     case cmdTab
     case optionTab
 

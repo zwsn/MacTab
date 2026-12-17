@@ -27,6 +27,9 @@ private struct MenuContent: View {
                         $0.identifier?.rawValue.contains("Settings") == true
                             || $0.title.contains("Settings") || $0.title.contains("设置")
                     }
+                    if settingsWindow?.isMiniaturized == true {
+                        settingsWindow?.deminiaturize(nil)
+                    }
                     settingsWindow?.makeKeyAndOrderFront(nil)
                     settingsWindow?.orderFrontRegardless()
                 }

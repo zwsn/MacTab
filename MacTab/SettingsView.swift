@@ -120,7 +120,7 @@ private struct GeneralSettingsPane: View {
             SettingRow(
                 icon: "keyboard.fill", tint: .blue,
                 title: "切换窗口",
-                subtitle: "按住修饰键按 Tab 循环,方向键移动;松开切换,Esc 取消"
+                subtitle: "按住修饰键按 Tab 循环,方向键移动,Enter 确认;松开切换,Esc 或点外部取消"
             ) {
                 Menu {
                     ForEach(HotkeyPreset.allCases) { option in
@@ -188,7 +188,13 @@ private struct GeneralSettingsPane: View {
             }
         }
         .onReceive(trustPollTimer) { _ in
-            accessibilityTrusted = AXIsProcessTrusted()
+            let trusted = AXIsProcessTrusted()
+            if trusted != accessibilityTrusted {
+                accessibilityTrusted = trusted
+            }
+            if trusted {
+                AppDelegate.shared?.ensureHotkeyTapActive()
+            }
         }
     }
 }
@@ -197,6 +203,7 @@ private struct GeneralSettingsPane: View {
 
 private struct AppearanceSettingsPane: View {
     @AppStorage(AppearanceSettings.maxWidthPercentKey) private var maxWidthPercent = 90.0
+    @AppStorage(AppearanceSettings.verticalPositionPercentKey) private var verticalPositionPercent = 50.0
     @AppStorage(AppearanceSettings.iconSizeKey) private var iconSize = 64.0
     @AppStorage(AppearanceSettings.titleFontSizeKey) private var titleFontSize = 11.0
     @AppStorage(AppearanceSettings.maxTitleCharsKey) private var maxTitleChars = 5
@@ -209,6 +216,13 @@ private struct AppearanceSettingsPane: View {
                 subtitle: "占屏幕宽度百分比,条目超出自动换行"
             ) {
                 SliderControl(value: $maxWidthPercent, range: 30...100, step: 5, suffix: "%")
+            }
+            SettingRow(
+                icon: "arrow.up.and.down.square.fill", tint: .indigo,
+                title: "垂直位置",
+                subtitle: "面板中心在屏幕高度中的位置,数值越小越靠上"
+            ) {
+                SliderControl(value: $verticalPositionPercent, range: 10...90, step: 5, suffix: "%")
             }
         }
 

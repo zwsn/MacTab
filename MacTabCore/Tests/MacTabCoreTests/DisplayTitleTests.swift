@@ -20,4 +20,9 @@ final class DisplayTitleTests: XCTestCase {
         XCTAssertEqual(displayTitle("👍👍👍👍👍"), "👍👍👍👍👍")
         XCTAssertEqual(displayTitle("👍👍👍👍👍👍"), "👍👍👍👍…")
     }
+    func testBoundaryMaxCharacters() {
+        XCTAssertEqual(displayTitle("ABC", maxCharacters: 1), "…")
+        XCTAssertEqual(displayTitle("A", maxCharacters: 1), "A")
+        XCTAssertEqual(displayTitle("ABC", maxCharacters: 0), "")
+    }
 }
